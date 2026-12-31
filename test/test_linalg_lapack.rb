@@ -1611,6 +1611,15 @@ class TestLinalgLapack < Minitest::Test # rubocop:disable Metrics/ClassLength
     # assert(mv < n)
   end
 
+  def test_lapack_lange_of_matrix_with_nan
+    norms = %w[F 1 I M]
+    { slange: Numo::SFloat, dlange: Numo::DFloat, clange: Numo::SComplex, zlange: Numo::DComplex }.each do |fnc, dtype|
+      a = dtype[[1, 2], [Float::NAN, 3]]
+
+      norms.each { |norm| assert_predicate(Numo::Linalg::Lapack.send(fnc, a, norm: norm), :nan?, "#{fnc} #{norm}") }
+    end
+  end
+
   def test_lapack_dlange
     a = Numo::DFloat.new(4, 3).rand - 0.5
     norm = Numo::Linalg::Lapack.dlange(a)
