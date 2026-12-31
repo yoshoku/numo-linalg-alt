@@ -2,6 +2,7 @@
 #define NUMO_LINALG_ALT_LAPACK_LANGE_H 1
 
 #include <lapacke.h>
+#include <math.h>
 
 #include <ruby.h>
 
