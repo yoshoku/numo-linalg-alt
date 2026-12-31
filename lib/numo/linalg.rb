@@ -112,6 +112,8 @@ module Numo
     #   |    2  | 2-norm (max sing_vals) | same as below               |
     #   | other |  -                     | (x.abs**ord).sum**(1.0/ord) |
     #
+    # The norm of an array with a NaN is NaN, except that ord 0 counts a NaN as non-zero.
+    #
     # @example
     #   require 'numo/linalg'
     #
@@ -201,9 +203,9 @@ module Numo
             (a.abs**ord).sum(axis: axis, keepdims: keepdims)**1.fdiv(ord)
           end
         elsif ord_inf.positive?
-          a.abs.max(axis: axis, keepdims: keepdims)
+          a.abs.max(axis: axis, nan: true, keepdims: keepdims)
         else
-          a.abs.min(axis: axis, keepdims: keepdims)
+          a.abs.min(axis: axis, nan: true, keepdims: keepdims)
         end
       else
         ord ||= 'fro'
@@ -218,40 +220,31 @@ module Numo
                  if ord == 'fro'
                    Numo::NMath.sqrt((a.abs**2).sum(axis: axis))
                  else
-                   b = a.transpose(c_axis, r_axis).dup
-                   gesvd = :"#{blas_char(b)}gesvd"
-                   s, = Numo::Linalg::Lapack.send(gesvd, b, jobu: 'N', jobvt: 'N')
-                   s.sum(axis: -1)
+                   _svdvals_or_nan(a.transpose(c_axis, r_axis)).sum(axis: -1)
                  end
                else
                  ord_inf = ord.infinite?
                  if ord_inf.nil?
                    case ord
                    when -2
-                     b = a.transpose(c_axis, r_axis).dup
-                     gesvd = :"#{blas_char(b)}gesvd"
-                     s, = Numo::Linalg::Lapack.send(gesvd, b, jobu: 'N', jobvt: 'N')
-                     s.min(axis: -1)
+                     _svdvals_or_nan(a.transpose(c_axis, r_axis)).min(axis: -1)
                    when -1
                      c_axis -= 1 if c_axis > r_axis
-                     a.abs.sum(axis: r_axis).min(axis: c_axis)
+                     a.abs.sum(axis: r_axis).min(axis: c_axis, nan: true)
                    when 1
                      c_axis -= 1 if c_axis > r_axis
-                     a.abs.sum(axis: r_axis).max(axis: c_axis)
+                     a.abs.sum(axis: r_axis).max(axis: c_axis, nan: true)
                    when 2
-                     b = a.transpose(c_axis, r_axis).dup
-                     gesvd = :"#{blas_char(b)}gesvd"
-                     s, = Numo::Linalg::Lapack.send(gesvd, b, jobu: 'N', jobvt: 'N')
-                     s.max(axis: -1)
+                     _svdvals_or_nan(a.transpose(c_axis, r_axis)).max(axis: -1)
                    else
                      raise ArgumentError, "invalid ord: #{ord}"
                    end
                  else
                    r_axis -= 1 if r_axis > c_axis
                    if ord_inf.positive?
-                     a.abs.sum(axis: c_axis).max(axis: r_axis)
+                     a.abs.sum(axis: c_axis).max(axis: r_axis, nan: true)
                    else
-                     a.abs.sum(axis: c_axis).min(axis: r_axis)
+                     a.abs.sum(axis: c_axis).min(axis: r_axis, nan: true)
                    end
                  end
                end
@@ -1913,7 +1906,10 @@ module Numo
         end
       else
         inv_a = inv(a)
-        norm(a, ord, axis: [-2, -1]) * norm(inv_a, ord, axis: [-2, -1])
+        norm_a = norm(a, ord)
+        value = norm_a * norm(inv_a, ord)
+        # An inverse that overflows can have a NaN even if a has none.
+        value.nan? && !norm_a.to_f.nan? ? Float::INFINITY : value
       end
     end
 
@@ -2285,5 +2281,19 @@ module Numo
     end
 
     private_class_method :_lud_permutation
+
+    def _svdvals_or_nan(a)
+      gesvd = :"#{blas_char(a)}gesvd"
+      s, _u, _vt, info = Numo::Linalg::Lapack.send(gesvd, a.dup, jobu: 'N', jobvt: 'N')
+      # LAPACKE rejects a, the 6th argument, for a NaN in it and leaves s unset.
+      return s.fill(Float::NAN) if info == -6
+
+      raise LapackError, "the #{info.abs}-th argument of #{gesvd} had illegal value" if info.negative?
+      raise LapackError, 'the decomposition did not converge' if info.positive?
+
+      s
+    end
+
+    private_class_method :_svdvals_or_nan
   end
 end

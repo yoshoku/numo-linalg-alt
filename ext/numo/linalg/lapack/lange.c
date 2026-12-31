@@ -14,6 +14,8 @@ struct _lange_option {
     const lapack_int n = (lapack_int)NDL_SHAPE(lp, 0)[1];                                      \
     const lapack_int lda = n;                                                                  \
     *d = LAPACKE_##fLapackFunc(opt->matrix_layout, opt->norm, m, n, a, lda);                   \
+    /* LAPACKE returns -5 in place of the norm if a has a NaN. */                              \
+    if (*d == -5) *d = (tRtDType)NAN;                                                          \
   }                                                                                            \
                                                                                                \
   static VALUE _linalg_lapack_##fLapackFunc(int argc, VALUE* argv, VALUE self) {               \

@@ -169,6 +169,36 @@ class TestLinalg < Minitest::Test # rubocop:disable Metrics/ClassLength
     assert_equal(Numo::DFloat[[[9]]], Numo::Linalg.norm(a, keepdims: true))
   end
 
+  def test_norm_of_array_with_nan
+    nan = Float::NAN
+    ords = [nil, 'fro', 'nuc', 1, -1, 2, -2, 'inf', '-inf']
+    [Numo::SFloat, Numo::DFloat, Numo::SComplex, Numo::DComplex].product(ords) do |dtype, ord|
+      [dtype[[1, nan], [2, 3]], dtype[[1, 2, 3], [4, 5, nan]]].each do |a|
+        assert_predicate(Numo::Linalg.norm(a, ord), :nan?, "#{dtype} #{ord.inspect}")
+        assert_predicate(Numo::Linalg.norm(a, ord, axis: [1, 0]).to_f, :nan?, "#{dtype} #{ord.inspect} with axis")
+        assert_equal([[1]], Numo::Linalg.norm(a, ord, keepdims: true).isnan.to_a)
+      end
+    end
+
+    v = Numo::DFloat[1, nan, 3]
+
+    [nil, 1, -1, 2, 3, 'inf', '-inf'].each { |ord| assert_predicate(Numo::Linalg.norm(v, ord), :nan?, ord.inspect) }
+    assert_equal(3, Numo::Linalg.norm(v, 0))
+
+    # only the rows and the matrices that have a NaN
+    a = Numo::DFloat[[1, nan], [2, -3]]
+
+    assert_equal([1, 0], Numo::Linalg.norm(a, 'inf', axis: 1).isnan.to_a)
+    assert_equal(3, Numo::Linalg.norm(a, 'inf', axis: 1)[1])
+    a = Numo::DFloat[[[1, nan], [2, 3]], [[1, 2], [3, 4]]]
+    [[1, 6], [-1, 4], ['inf', 7], ['-inf', 3]].each do |ord, expected|
+      norm = Numo::Linalg.norm(a, ord, axis: [1, 2])
+
+      assert_equal([1, 0], norm.isnan.to_a, ord)
+      assert_equal(expected, norm[1], ord)
+    end
+  end
+
   def test_cholesky
     a = Numo::DFloat.new(3, 3).rand - 0.5
     b = a.transpose.dot(a)
@@ -951,6 +981,27 @@ class TestLinalg < Minitest::Test # rubocop:disable Metrics/ClassLength
     assert_operator(error_fro, :<, 1e-5)
     assert_operator(error_l1, :<, 1e-5)
     assert_operator(error_inf, :<, 1e-5)
+  end
+
+  def test_cond_of_matrix_whose_inverse_overflows
+    a = Numo::DFloat[[1, 1, 1, 1], [0, 1e-200, 1, 1], [0, 0, 1e-200, 1], [0, 0, 0, 1e-200]]
+
+    ['fro', 'nuc', 1, 'inf'].each do |ord|
+      assert_equal(Float::INFINITY, Numo::Linalg.cond(a, ord), ord)
+    end
+
+    a = Numo::Int64.new(24, 24).fill(2**61).triu
+    a[a.diag_indices] = 1
+
+    refute_predicate(Numo::Linalg.cond(a, -1), :nan?)
+  end
+
+  def test_cond_of_tiny_matrix
+    a = Numo::DFloat[[1e-200, 0], [0, 1e-200]]
+
+    assert_kind_of(Float, Numo::Linalg.cond(a, 'fro'))
+    assert_in_delta(2, Numo::Linalg.cond(a, 'fro'), 1e-10)
+    assert_in_delta(1, Numo::Linalg.cond(a, 1), 1e-10)
   end
 
   def test_slogdet
